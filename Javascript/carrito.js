@@ -4,6 +4,10 @@
    la página, permite cambiar cantidades / eliminar / vaciar
    y calcula el total del "Resumen de compra".
 
+   NUEVO: al pulsar "Continuar con la compra" el pedido se envía
+   a Google Sheets (Apps Script), se muestra la alerta de pedido
+   apartado y el carrito queda limpio.
+
    Formato esperado en localStorage (clave "carrito"):
    [
      {
@@ -26,6 +30,9 @@
   var CLAVE_CARRITO = 'carrito';   // Cambia aquí si usas otra clave en tu menú
   var PAGINA_MENU = 'menu.html';
 
+  // URL de la aplicación web de Apps Script (termina en /exec)
+  var URL_WEB_APP = 'https://script.google.com/macros/s/AKfycbzPoaFB3cLU62aQrU5oS6B1e5IPIVz7BLk5Hbg-P5PE6RKNAu5SCPw5WXZDFsbtBg38/exec';
+
   // ---------- Referencias al DOM ----------
   var contenido = document.getElementById('carrito-contenido');
   var vacio = document.getElementById('carrito-vacio');
@@ -34,6 +41,8 @@
   var conteoEl = document.getElementById('summary-count');
   var btnVaciar = document.getElementById('btn-vaciar');
   var btnCheckout = document.getElementById('btn-checkout');
+
+  var enviando = false;
 
   // ---------- Utilidades ----------
   var formatoMoneda = new Intl.NumberFormat('es-MX', {
@@ -192,6 +201,72 @@
     conteoEl.textContent = '(' + unidades + (unidades === 1 ? ' producto)' : ' productos)');
   }
 
+  // ---------- Registro del pedido en Google Sheets ----------
+  function bloquearCheckout(bloquear) {
+    enviando = bloquear;
+    btnCheckout.setAttribute('aria-disabled', bloquear ? 'true' : 'false');
+    btnCheckout.style.pointerEvents = bloquear ? 'none' : '';
+    btnCheckout.style.opacity = bloquear ? '0.6' : '';
+    btnCheckout.firstChild.textContent = bloquear
+      ? 'Registrando pedido... '
+      : 'Continuar con la compra ';
+  }
+
+  function registrarPedido() {
+    if (enviando) return;
+
+    var carrito = leerCarrito();
+    if (carrito.length === 0) {
+      render();
+      return;
+    }
+
+    if (!URL_WEB_APP || URL_WEB_APP.indexOf('https://script.google.com/') !== 0) {
+      window.alert('Falta configurar la URL del servicio de pedidos (URL_WEB_APP en carrito.js).');
+      return;
+    }
+
+    // Solo se envía lo necesario para el registro
+    var items = carrito.map(function (i) {
+      return { producto: i.producto, cantidad: i.cantidad, precio: i.precio };
+    });
+
+    bloquearCheckout(true);
+
+    // text/plain evita la petición previa (preflight) de CORS, que Apps Script no soporta
+    fetch(URL_WEB_APP, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ carrito: items }),
+      redirect: 'follow'
+    })
+      .then(function (resp) {
+        if (!resp.ok) throw new Error('Error de red (' + resp.status + ')');
+        return resp.json();
+      })
+      .then(function (res) {
+        if (!res || !res.ok) {
+          throw new Error((res && res.error) || 'Respuesta inválida del servidor');
+        }
+        // Carrito limpio antes de mostrar la alerta
+        guardarCarrito([]);
+        render();
+        window.alert(
+          '¡Pedido apartado!\n\n' +
+          'Número de pedido: ' + res.pedido + '\n' +
+          'Total: ' + formatoMoneda.format(res.total) + '\n\n' +
+          '¡Gracias por tu confianza!'
+        );
+      })
+      .catch(function (err) {
+        // El carrito se conserva para poder reintentar
+        window.alert('No pudimos registrar tu pedido. Inténtalo de nuevo.\n\n' + err.message);
+      })
+      .then(function () {
+        bloquearCheckout(false);
+      });
+  }
+
   // ---------- Eventos ----------
   lista.addEventListener('click', function (e) {
     var boton = e.target.closest('[data-accion]');
@@ -221,6 +296,11 @@
     }
   });
 
+  btnCheckout.addEventListener('click', function (e) {
+    e.preventDefault();
+    registrarPedido();
+  });
+
   // Si el carrito cambia en otra pestaña, se actualiza aquí
   window.addEventListener('storage', function (e) {
     if (e.key === CLAVE_CARRITO) render();
@@ -228,7 +308,7 @@
 
   // Enlaces de regreso al menú
   Array.prototype.forEach.call(document.querySelectorAll('[data-ir-menu]'), function (a) {
-    a.setAttribute('href', PAGINA_PRODUCTOS);
+    a.setAttribute('href', PAGINA_MENU);
   });
 
   render();
