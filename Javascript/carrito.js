@@ -101,6 +101,67 @@
     return nodo;
   }
 
+  // ---------- Cuadro de diálogo propio ----------
+  // Reemplaza alert() y confirm(): el encabezado "file:///... says" de los
+  // cuadros nativos lo pone el navegador y no se puede cambiar.
+  var TITULO_DIALOGO = 'Nimbus Agencia Creativa';
+
+  (function inyectarEstilosDialogo() {
+    var css =
+      '.nb-dlg{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(28,28,58,.55);}' +
+      '.nb-dlg__caja{width:100%;max-width:400px;background:#fff;color:#1c1c3a;border:3px solid #ff2d8a;border-radius:20px;padding:26px 24px;' +
+      'box-shadow:0 18px 48px rgba(0,0,0,.28);font-family:"Baloo 2",system-ui,sans-serif;text-align:center;}' +
+      '.nb-dlg__titulo{font-size:1.3rem;font-weight:800;color:#ff2d8a;margin:0 0 10px;}' +
+      '.nb-dlg__texto{margin:0 0 20px;line-height:1.45;white-space:pre-line;font-weight:500;}' +
+      '.nb-dlg__botones{display:flex;justify-content:center;gap:10px;flex-wrap:wrap;}' +
+      '.nb-dlg__btn{font:inherit;font-weight:700;cursor:pointer;border-radius:999px;padding:10px 26px;border:2px solid #ff2d8a;background:#fff;color:#ff2d8a;}' +
+      '.nb-dlg__btn--ok{background:#ff2d8a;color:#fff;}';
+    var estilo = document.createElement('style');
+    estilo.textContent = css;
+    document.head.appendChild(estilo);
+  })();
+
+  // Muestra un mensaje. Con { confirmar: true } devuelve una promesa true/false.
+  function dialogo(mensaje, opciones) {
+    opciones = opciones || {};
+    return new Promise(function (resolver) {
+      var fondo = el('div', 'nb-dlg');
+      var caja = el('div', 'nb-dlg__caja');
+      caja.setAttribute('role', 'dialog');
+      caja.setAttribute('aria-modal', 'true');
+      caja.appendChild(el('div', 'nb-dlg__titulo', opciones.titulo || TITULO_DIALOGO));
+      caja.appendChild(el('p', 'nb-dlg__texto', mensaje));
+
+      var botones = el('div', 'nb-dlg__botones');
+      var cancelar = null;
+      if (opciones.confirmar) {
+        cancelar = el('button', 'nb-dlg__btn', 'Cancelar');
+        cancelar.type = 'button';
+        botones.appendChild(cancelar);
+      }
+      var aceptar = el('button', 'nb-dlg__btn nb-dlg__btn--ok', opciones.textoOk || 'Aceptar');
+      aceptar.type = 'button';
+      botones.appendChild(aceptar);
+      caja.appendChild(botones);
+      fondo.appendChild(caja);
+      document.body.appendChild(fondo);
+
+      function cerrar(valor) {
+        document.removeEventListener('keydown', teclas);
+        if (fondo.parentNode) fondo.parentNode.removeChild(fondo);
+        resolver(valor);
+      }
+      function teclas(e) {
+        if (e.key === 'Escape') cerrar(!opciones.confirmar);
+        if (e.key === 'Enter') cerrar(true);
+      }
+      aceptar.addEventListener('click', function () { cerrar(true); });
+      if (cancelar) cancelar.addEventListener('click', function () { cerrar(false); });
+      document.addEventListener('keydown', teclas);
+      aceptar.focus();
+    });
+  }
+
   var ICONO_BASURA =
     '<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">' +
     '<path d="M5 7h14M10 7V5a2 2 0 0 1 2-2h0a2 2 0 0 1 2 2v2m-9 0 1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13" ' +
@@ -222,7 +283,7 @@
     }
 
     if (!URL_WEB_APP || URL_WEB_APP.indexOf('https://script.google.com/') !== 0) {
-      window.alert('Falta configurar la URL del servicio de pedidos (URL_WEB_APP en carrito.js).');
+      dialogo('Falta configurar la URL del servicio de pedidos (URL_WEB_APP en carrito.js).');
       return;
     }
 
@@ -251,7 +312,7 @@
         // Carrito limpio antes de mostrar la alerta
         guardarCarrito([]);
         render();
-        window.alert(
+        dialogo(
           '¡Pedido apartado!\n\n' +
           'Número de pedido: ' + res.pedido + '\n' +
           'Total: ' + formatoMoneda.format(res.total) + '\n\n' +
@@ -260,7 +321,7 @@
       })
       .catch(function (err) {
         // El carrito se conserva para poder reintentar
-        window.alert('No pudimos registrar tu pedido. Inténtalo de nuevo.\n\n' + err.message);
+        dialogo('No pudimos registrar tu pedido. Inténtalo de nuevo.\n\n' + err.message);
       })
       .then(function () {
         bloquearCheckout(false);
@@ -290,10 +351,13 @@
   });
 
   btnVaciar.addEventListener('click', function () {
-    if (window.confirm('¿Seguro que quieres vaciar tu carrito?')) {
-      guardarCarrito([]);
-      render();
-    }
+    dialogo('¿Seguro que quieres vaciar tu carrito?', { confirmar: true, textoOk: 'Sí, vaciar' })
+      .then(function (acepto) {
+        if (acepto) {
+          guardarCarrito([]);
+          render();
+        }
+      });
   });
 
   btnCheckout.addEventListener('click', function (e) {
