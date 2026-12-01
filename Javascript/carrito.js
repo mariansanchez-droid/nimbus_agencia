@@ -115,7 +115,11 @@
       '.nb-dlg__texto{margin:0 0 20px;line-height:1.45;white-space:pre-line;font-weight:500;}' +
       '.nb-dlg__botones{display:flex;justify-content:center;gap:10px;flex-wrap:wrap;}' +
       '.nb-dlg__btn{font:inherit;font-weight:700;cursor:pointer;border-radius:999px;padding:10px 26px;border:2px solid #ff2d8a;background:#fff;color:#ff2d8a;}' +
-      '.nb-dlg__btn--ok{background:#ff2d8a;color:#fff;}';
+      '.nb-dlg__btn--ok{background:#ff2d8a;color:#fff;}' +
+      '.nb-dlg__campo{width:100%;box-sizing:border-box;margin:0 0 8px;padding:12px 16px;border-radius:999px;border:2px solid #ff2d8a;' +
+      'font:inherit;font-weight:600;text-align:center;color:#1c1c3a;outline:none;}' +
+      '.nb-dlg__campo:focus{border-color:#ffa500;}' +
+      '.nb-dlg__error{min-height:1.2em;margin:0 0 14px;font-size:.9rem;font-weight:600;color:#d6246e;}';
     var estilo = document.createElement('style');
     estilo.textContent = css;
     document.head.appendChild(estilo);
@@ -132,9 +136,25 @@
       caja.appendChild(el('div', 'nb-dlg__titulo', opciones.titulo || TITULO_DIALOGO));
       caja.appendChild(el('p', 'nb-dlg__texto', mensaje));
 
+      // Campo de texto opcional (por ejemplo, para el teléfono)
+      var campo = null;
+      var errorEl = null;
+      if (opciones.pedirTexto) {
+        campo = document.createElement('input');
+        campo.type = opciones.tipoCampo || 'text';
+        campo.className = 'nb-dlg__campo';
+        campo.placeholder = opciones.placeholder || '';
+        campo.autocomplete = 'tel';
+        campo.inputMode = opciones.inputMode || 'text';
+        caja.appendChild(campo);
+        errorEl = el('p', 'nb-dlg__error', '');
+        errorEl.setAttribute('role', 'alert');
+        caja.appendChild(errorEl);
+      }
+
       var botones = el('div', 'nb-dlg__botones');
       var cancelar = null;
-      if (opciones.confirmar) {
+      if (opciones.confirmar || opciones.pedirTexto) {
         cancelar = el('button', 'nb-dlg__btn', 'Cancelar');
         cancelar.type = 'button';
         botones.appendChild(cancelar);
@@ -151,14 +171,27 @@
         if (fondo.parentNode) fondo.parentNode.removeChild(fondo);
         resolver(valor);
       }
-      function teclas(e) {
-        if (e.key === 'Escape') cerrar(!opciones.confirmar);
-        if (e.key === 'Enter') cerrar(true);
+      function aceptarValor() {
+        if (campo) {
+          var msg = opciones.validar ? opciones.validar(campo.value) : '';
+          if (msg) { errorEl.textContent = msg; campo.focus(); return; }
+          cerrar(campo.value);
+        } else {
+          cerrar(true);
+        }
       }
-      aceptar.addEventListener('click', function () { cerrar(true); });
-      if (cancelar) cancelar.addEventListener('click', function () { cerrar(false); });
+      function cancelarValor() {
+        if (campo) cerrar(null);
+        else cerrar(!opciones.confirmar);
+      }
+      function teclas(e) {
+        if (e.key === 'Escape') cancelarValor();
+        if (e.key === 'Enter') aceptarValor();
+      }
+      aceptar.addEventListener('click', aceptarValor);
+      if (cancelar) cancelar.addEventListener('click', cancelarValor);
       document.addEventListener('keydown', teclas);
-      aceptar.focus();
+      (campo || aceptar).focus();
     });
   }
 
@@ -273,8 +306,17 @@
       : 'Continuar con la compra ';
   }
 
+  var pidiendoTelefono = false;
+
+  // Deja solo los dígitos; acepta lada +52 / 52 al inicio. Devuelve '' si no es válido.
+  function normalizarTelefono(texto) {
+    var d = String(texto || '').replace(/\D/g, '');
+    if (d.length === 12 && d.indexOf('52') === 0) d = d.slice(2);
+    return d.length === 10 ? d : '';
+  }
+
   function registrarPedido() {
-    if (enviando) return;
+    if (enviando || pidiendoTelefono) return;
 
     var carrito = leerCarrito();
     if (carrito.length === 0) {
@@ -287,6 +329,25 @@
       return;
     }
 
+    // Antes de registrar, se pide un número de teléfono de contacto
+    pidiendoTelefono = true;
+    dialogo('Para apartar tu pedido, escribe tu número de teléfono (10 dígitos).', {
+      pedirTexto: true,
+      tipoCampo: 'tel',
+      inputMode: 'tel',
+      placeholder: 'Ej. 2221234567',
+      textoOk: 'Continuar',
+      validar: function (valor) {
+        return normalizarTelefono(valor) ? '' : 'Escribe un teléfono válido de 10 dígitos.';
+      }
+    }).then(function (tel) {
+      pidiendoTelefono = false;
+      if (tel === null) return; // canceló: el carrito se conserva
+      enviarPedido(carrito, normalizarTelefono(tel));
+    });
+  }
+
+  function enviarPedido(carrito, telefono) {
     // Solo se envía lo necesario para el registro
     var items = carrito.map(function (i) {
       return { producto: i.producto, cantidad: i.cantidad, precio: i.precio };
@@ -298,7 +359,7 @@
     fetch(URL_WEB_APP, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ carrito: items }),
+      body: JSON.stringify({ carrito: items, telefono: telefono }),
       redirect: 'follow'
     })
       .then(function (resp) {
